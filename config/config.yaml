@@ -5,9 +5,9 @@
 # --- Source (A서버: 외부 MySQL) ---
 source:
   host: "10.202.16.52"
-  port: 3307
-  user: "vsncp2service"
-  password: "Qltkdelql!12"
+  port: 3306
+  user: "{{user}}"
+  password: "{{password}}"
   # GTID 기반 증분에 필요한 권한: REPLICATION SLAVE, REPLICATION CLIENT, SELECT
 
 # --- Target (B서버: 로컬 Docker MySQL) ---
