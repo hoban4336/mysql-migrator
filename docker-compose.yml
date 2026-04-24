@@ -1,0 +1,40 @@
+services:
+  # B서버: 로컬 테스트용 MySQL Target
+  mysql-target:
+    image: mysql:8.0.34
+    container_name: mysql-target
+    network_mode: host
+    environment:
+      MYSQL_ROOT_PASSWORD: target_root_password
+      MYSQL_DATABASE: vivasam_v2
+      MYSQL_TCP_PORT: 3308
+      MYSQL_CHARACTER_SET_SERVER: utf8mb4
+      MYSQL_COLLATION_SERVER: utf8mb4_0900_ai_ci
+    volumes:
+      - mysql_target_data:/var/lib/mysql
+      - ./mysql-target/my.cnf:/etc/mysql/conf.d/my.cnf:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-P", "3308"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # Migrator: PII 마스킹 + 증분 이관
+  migrator:
+    build:
+      context: ./migrator
+      dockerfile: Dockerfile
+    container_name: migrator
+    network_mode: host
+    volumes:
+      - ./config:/app/config
+    depends_on:
+      mysql-target:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Seoul
+    restart: "no"
+
+volumes:
+  mysql_target_data:

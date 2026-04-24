@@ -1,0 +1,125 @@
+# ===========================================
+# MySQL PII Masking Migrator Configuration
+# ===========================================
+
+# --- Source (A서버: 외부 MySQL) ---
+source:
+  host: "10.202.16.52"
+  port: 3307
+  user: "vsncp2service"
+  password: "Qltkdelql!12"
+  # GTID 기반 증분에 필요한 권한: REPLICATION SLAVE, REPLICATION CLIENT, SELECT
+
+# --- Target (B서버: 로컬 Docker MySQL) ---
+target:
+  host: "localhost"
+  port: 3308
+  user: "root"
+  password: "target_root_password"
+
+# --- 이관 대상 데이터베이스 ---
+database: "vivasam_v2"
+
+# --- 포함 테이블 (설정 시 이 테이블만 이관, 비우면 전체 이관) ---
+include_tables:
+  - email_log              # 테스트할 테이블만 지정
+
+# --- 제외 테이블 (이 테이블들은 이관하지 않음, include_tables가 비어있을 때 적용) ---
+# exclude_tables:
+#   - sessions
+#   - logs
+#   - audit_trail
+#   - tmp_imports
+
+# --- 스케줄 ---
+schedule:
+  cron: "*/2 * * * *"
+  timezone: "Asia/Seoul"
+
+# --- 성능 ---
+performance:
+  batch_size: 100             # INSERT 배치 단위
+  queue_size: 1000           # 이벤트 버퍼 큐 사이즈
+
+# --- 마스킹 규칙 ---
+# type: full    → 전체 마스킹 (**** 처리)
+# type: partial → 부분 마스킹 (keep_start/keep_end 만큼 노출)
+# type: false   → 마스킹 안 함
+#
+# exclude_values:   → 이 값들은 마스킹하지 않음 (QA 계정 등)
+# exclude_patterns: → 이 패턴에 매칭되면 마스킹하지 않음
+
+masking_rules:
+  # users:
+  #   name:
+  #     type: partial
+  #     keep_start: 1
+  #     keep_end: 1
+  #     # 김민호 → 김*호
+  #   email:
+  #     type: partial
+  #     keep_start: 1
+  #     keep_end: 0
+  #     # user@gmail.com → u***@gmail.com (도메인 유지)
+  #     exclude_values:
+  #       - hjhong1@visang.com
+  #       - qa01@gmail.com
+  #       - qa02@gmail.com
+  #       - admin@company.com
+  #     exclude_patterns:
+  #       - "*@kroea.kr"
+  #   phone:
+  #     type: partial
+  #     keep_start: 3
+  #     keep_end: 4
+  #     # 01012345678 → 010****5678
+  #   resident_id:
+  #     type: full
+  #     # 9901011234567 → *************
+  #   password:
+  #     type: full
+  #   address:
+  #     type: partial
+  #     keep_start: 7
+  #     keep_end: 0
+  #     # 서울시 강남구 역삼동 123-4 → 서울시 강남구 ***
+  #   birth_date:
+  #     type: partial
+  #     keep_start: 4
+  #     keep_end: 0
+  #     # 1990-03-15 → 1990-**-**
+
+  # orders:
+  #   recipient_name:
+  #     type: partial
+  #     keep_start: 1
+  #     keep_end: 1
+  #   recipient_phone:
+  #     type: partial
+  #     keep_start: 3
+  #     keep_end: 4
+  #   shipping_address:
+  #     type: partial
+  #     keep_start: 7
+  #     keep_end: 0
+
+  email_log:
+    CONTENTS:
+      type: json_email              # JSON 내부 이메일 자동 탐지+마스킹
+      email_rule:
+        keep_start: 1
+        keep_end: 0
+      exclude_values:
+        - vivasam@visang.com        # 발신자 마스킹 제외
+        - hjhong1@visang.com
+      exclude_patterns:
+        - "*@kroea.kr"
+
+  # payments:
+  #   card_number:
+  #     type: partial
+  #     keep_start: 0
+  #     keep_end: 4
+  #     # 1234567890123456 → ************3456
+  #   card_holder:
+  #     type: full
