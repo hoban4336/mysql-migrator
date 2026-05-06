@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import signal
 import sys
 import time
@@ -79,9 +80,20 @@ def get_target_connection(config: dict) -> pymysql.Connection:
     )
 
 
+def _effective_include_tables(config: dict) -> list[str]:
+    """config.include_tables 가 비어 있으면 masking_rules 의 키(테이블명)만 대상. include_tables 를 넣으면 그 목록이 우선."""
+    include = list(config.get("include_tables") or [])
+    rules = config.get("masking_rules")
+    if not isinstance(rules, dict):
+        rules = {}
+    if not include and len(rules) > 0:
+        return list(rules.keys())
+    return include
+
+
 def get_target_tables(config: dict) -> set:
     """이관 대상 테이블 목록 결정: include가 있으면 그것만, 없으면 전체-exclude"""
-    include = config.get("include_tables", [])
+    include = _effective_include_tables(config)
     if include:
         return set(include)
     exclude = set(config.get("exclude_tables", []))
@@ -90,7 +102,7 @@ def get_target_tables(config: dict) -> set:
 
 def is_target_table(table: str, config: dict) -> bool:
     """해당 테이블이 이관 대상인지 판단"""
-    include = config.get("include_tables", [])
+    include = _effective_include_tables(config)
     if include:
         return table in include
     exclude = set(config.get("exclude_tables", []))
@@ -121,8 +133,65 @@ def wait_for_databases(config: dict, max_retries: int = 30, interval: int = 5):
             raise RuntimeError(f"{name} DB 연결 실패: {max_retries}회 시도 초과")
 
 
+def _inject_create_if_not_exists(create_sql: str) -> str:
+    """
+    SHOW CREATE TABLE 결과에 IF NOT EXISTS 를 붙인다.
+
+    - CREATE TEMPORARY TABLE 은 'CREATE TABLE' 문자열 치환으로는 잡히지 않음.
+    - DDL 앞에 /*!50503 ... */ 등이 붙으면 ^create 로는 매칭되지 않음 → 본문 첫 CREATE 를 찾음.
+    """
+    s = create_sql.strip()
+    if re.search(r"(?is)\bcreate\s+(temporary\s+)?table\s+if\s+not\s+exists\b", s):
+        return create_sql
+    s2 = re.sub(
+        r"(?is)\bcreate\s+temporary\s+table\s+(?!if\s+not\s+exists\b)",
+        "CREATE TEMPORARY TABLE IF NOT EXISTS ",
+        s,
+        count=1,
+    )
+    if s2 != s:
+        return s2
+    s3 = re.sub(
+        r"(?is)\bcreate\s+table\s+(?!if\s+not\s+exists\b)",
+        "CREATE TABLE IF NOT EXISTS ",
+        s,
+        count=1,
+    )
+    if s3 != s:
+        return s3
+    return create_sql.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1)
+
+
+def _source_target_same_endpoint(config: dict) -> bool:
+    """동일 인스턴스·동일 계정 인플레이스 마스킹 시 스키마 복제 불필요."""
+    s, t = config.get("source") or {}, config.get("target") or {}
+
+    def _host(h: object) -> str:
+        return str(h or "").strip().lower()
+
+    def _port(p: object) -> int:
+        try:
+            return int(p)
+        except (TypeError, ValueError):
+            return 3306
+
+    return (
+        _host(s.get("host")) == _host(t.get("host"))
+        and _port(s.get("port")) == _port(t.get("port"))
+        and str(s.get("user") or "") == str(t.get("user") or "")
+        and str(s.get("password") or "") == str(t.get("password") or "")
+    )
+
+
 def ensure_target_schema(config: dict):
     """Source에서 테이블 구조를 가져와 Target에 생성 (없는 경우만)"""
+    if _source_target_same_endpoint(config):
+        logger.info(
+            "Source 와 Target DB 엔드포인트가 동일합니다. "
+            "ensure_target_schema 생략 (스키마는 이미 동일)."
+        )
+        return
+
     source_cfg = config["source"]
 
     source_conn = pymysql.connect(
@@ -148,10 +217,7 @@ def ensure_target_schema(config: dict):
                 cur.execute(f"SHOW CREATE TABLE `{table}`")
                 create_sql = cur.fetchone()[1]
 
-            # IF NOT EXISTS 추가
-            create_sql = create_sql.replace(
-                "CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1
-            )
+            create_sql = _inject_create_if_not_exists(create_sql)
 
             with target_conn.cursor() as cur:
                 cur.execute(create_sql)
@@ -419,13 +485,13 @@ def run():
 
     config = load_config()
 
-    # 테이블 필터 로깅
-    include = config.get("include_tables", [])
-    exclude = config.get("exclude_tables", [])
-    if include:
-        logger.info(f"포함 테이블 (이것만 이관): {include}")
+    # 테이블 필터 로깅 (대상 = masking_rules 키 또는 config 의 include_tables)
+    eff_include = _effective_include_tables(config)
+    exclude = list(config.get("exclude_tables") or [])
+    if eff_include:
+        logger.info(f"이관·마스킹 대상 테이블: {eff_include}")
     else:
-        logger.info(f"제외 테이블: {exclude}")
+        logger.info(f"이관 대상: exclude_tables 제외 전체 (exclude_tables={exclude})")
 
     # 마스킹 규칙 로깅
     for table, rules in config.get("masking_rules", {}).items():
