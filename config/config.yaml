@@ -62,7 +62,6 @@ masking_rules:
   #     keep_end: 0
   #     # user@gmail.com → u***@gmail.com (도메인 유지)
   #     exclude_values:
-  #       - hjhong1@visang.com
   #       - qa01@gmail.com
   #       - qa02@gmail.com
   #       - admin@company.com
@@ -110,8 +109,8 @@ masking_rules:
         keep_start: 1
         keep_end: 0
       exclude_values:
-        - vivasam@visang.com        # 발신자 마스킹 제외
-        - hjhong1@visang.com
+        - vivasam@example.com        # 발신자 마스킹 제외
+        - hjhong1@example.com
       exclude_patterns:
         - "*@kroea.kr"
 
